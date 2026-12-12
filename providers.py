@@ -115,6 +115,98 @@ def record_consent(athlete_id: str) -> None:
 
 
 # -------------------------
+# Family setup (see family.py, migration 013)
+# -------------------------
+FAMILY_SETUP_TTL_MINUTES = 30
+
+
+def get_athlete_family_id(athlete_id: str) -> Optional[str]:
+    """athletes.family_id for this athlete, or None if they have no family."""
+    res = (
+        supabase.table("athletes")
+        .select("family_id")
+        .eq("athlete_id", athlete_id)
+        .limit(1)
+        .execute()
+    )
+    rows = res.data or []
+    return rows[0].get("family_id") if rows else None
+
+
+def create_family_setup_token(athlete_id: str, provider: str) -> str:
+    """
+    One-time token that lets the browser that just finished an OAuth callback
+    open the family form for exactly this athlete. Carried in an HttpOnly cookie
+    (never in the URL). Expired tokens are swept on each new one.
+    """
+    now = datetime.now(timezone.utc)
+    supabase.table("family_setup_tokens").delete().lt("expires_at", now.isoformat()).execute()
+    token = secrets.token_urlsafe(32)
+    supabase.table("family_setup_tokens").insert({
+        "token": token,
+        "athlete_id": athlete_id,
+        "provider": provider,
+        "expires_at": (now + timedelta(minutes=FAMILY_SETUP_TTL_MINUTES)).isoformat(),
+    }).execute()
+    return token
+
+
+def get_family_setup_token(token: Optional[str]) -> Optional[Dict[str, Any]]:
+    """Return the token row if it exists and has not expired, else None."""
+    if not token:
+        return None
+    res = (
+        supabase.table("family_setup_tokens")
+        .select("*")
+        .eq("token", token)
+        .limit(1)
+        .execute()
+    )
+    rows = res.data or []
+    if not rows:
+        return None
+    row = rows[0]
+    try:
+        exp = datetime.fromisoformat(str(row.get("expires_at")).replace("Z", "+00:00"))
+        if exp < datetime.now(timezone.utc):
+            return None
+    except ValueError:
+        return None
+    return row
+
+
+def delete_family_setup_token(token: Optional[str]) -> None:
+    if token:
+        supabase.table("family_setup_tokens").delete().eq("token", token).execute()
+
+
+def create_family(athlete_id: str, cleaned: Dict[str, Any]) -> str:
+    """
+    Create the family + members and set athletes.family_id in ONE transaction
+    (SQL function create_family). `cleaned` comes from family.clean_family_input.
+    Retries with a fresh code on the (very unlikely) family_code collision.
+    """
+    import family as _family
+
+    last_err: Optional[Exception] = None
+    for _ in range(3):
+        try:
+            res = supabase.rpc("create_family", {
+                "p_athlete_id": athlete_id,
+                "p_family_name": cleaned["family_name"],
+                "p_family_code": _family.new_family_code(),
+                "p_members": cleaned["members"],
+            }).execute()
+            return res.data
+        except Exception as e:
+            if "family_code" in str(e):
+                last_err = e
+                continue
+            raise
+    raise last_err  # type: ignore[misc]
+
+
+# -------------------------
 # Provider links + tokens
 # -------------------------
 def find_provider_link(provider: str, provider_user_id: str) -> Optional[Dict[str, Any]]:
