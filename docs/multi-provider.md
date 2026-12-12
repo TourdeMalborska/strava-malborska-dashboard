@@ -402,7 +402,27 @@ free text, max 28). **Cancel** creates nothing: the athlete stays individual.
 
 Athletes sign in with a provider they already connected (Strava, COROS, Wahoo,
 Hammerhead; Garmin has no OAuth flow yet, so Garmin-only athletes cannot sign in).
-`/login` lists the buttons; `/login/<provider>` starts the OAuth round trip.
+`/login/<provider>` starts the OAuth round trip.
+
+**Page flow**
+
+```
+/  (front page = log in)
+ ├─ "Log in with <provider>" ──▶ /login/<provider> ──▶ provider ──▶ callback ──▶ /me
+ │                                               (unknown account ──▶ /?error=not_registered)
+ └─ "Create account" ──▶ /signup  (consent checkbox + provider buttons)
+      ├─ Strava / COROS / Wahoo ──▶ /auth/<provider> ──▶ provider ──▶ callback ──┐
+      └─ Hammerhead ──▶ /signup/hammerhead (first name, last name, sex)           │
+                          ──▶ POST /auth/hammerhead ──▶ provider ──▶ callback ────┤
+                                                                                  ▼
+                                              /family (create a family, or Cancel) ──▶ /auth-success
+```
+
+`/login` redirects to `/`. The sign-in buttons are plain text links (so
+"Log in with Strava" is plain text, which Strava's brand guidelines allow). The
+official, unmodified "Connect with Strava" artwork is used only on `/signup`,
+inside a full-width row of the same colour. Garmin has no OAuth flow yet; when it
+does, add it to `profile_page.PROFILE_PROVIDERS` and give it a `POST /auth/garmin`.
 
 - **Same apps, same redirect URIs.** Sign-in reuses each provider's registered
   callback (`/auth/<provider>/callback`). The stored one-time state carries
