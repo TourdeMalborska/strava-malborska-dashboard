@@ -37,13 +37,35 @@ class StatusResponse(BaseModel):
 	status: str
 
 @app.get("/", response_class=HTMLResponse)
-def root(lang: str = "pl", need_consent: str = None, need_profile: str = None):
-    # Athlete-facing connect page (mobile-first) with the consent step.
+def root(lang: str = "pl", error: str = None):
+    # Front page: log in with a provider, or create an account (/signup).
     # Monitoring/health checks should target /health (JSON) or /status, not /.
+    from login_page import render_login_page
+    return HTMLResponse(render_login_page(lang=lang, error=error), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/signup", response_class=HTMLResponse)
+def signup(lang: str = "pl", need_consent: str = None):
+    # Create account: consent step + provider buttons (mobile-first).
     from connect_page import render_connect_page
-    return render_connect_page(
-        lang=lang, need_consent=bool(need_consent), need_profile=bool(need_profile)
-    )
+    return render_connect_page(lang=lang, need_consent=bool(need_consent))
+
+
+@app.get("/signup/{provider}", response_class=HTMLResponse)
+def signup_details(provider: str, consent: str = None, lang: str = "pl", error: str = None):
+    """
+    Step between consent and OAuth for providers that expose no name or sex
+    (Hammerhead; Garmin once it has an OAuth flow). The form POSTs to
+    /auth/<provider>, which validates it and starts the OAuth round trip.
+    """
+    from profile_page import render_profile_page
+    blocked = _consent_required(consent)
+    if blocked:
+        return blocked
+    html = render_profile_page(provider.lower(), lang, error=bool(error))
+    if html is None:
+        return RedirectResponse(url="/signup", status_code=302)
+    return HTMLResponse(html, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/support", response_class=HTMLResponse)
@@ -62,7 +84,7 @@ def _consent_required(consent):
     disclosures (Strava API Policy 2.1 / 7.2).
     """
     if consent != "1":
-        return RedirectResponse(url="/?need_consent=1", status_code=302)
+        return RedirectResponse(url="/signup?need_consent=1", status_code=302)
     return None
 
 
@@ -253,7 +275,7 @@ def auth_hammerhead_get():
     The connect page now POSTs here (name/sex must not travel in the URL).
     A plain GET (stale page, bookmark) is sent back to the connect page.
     """
-    return RedirectResponse(url="/?need_profile=1", status_code=302)
+    return RedirectResponse(url="/signup", status_code=302)
 
 
 @app.post("/auth/hammerhead")
@@ -275,7 +297,7 @@ async def auth_hammerhead(request: Request):
         form.get("first_name"), form.get("last_name"), form.get("sex")
     )
     if profile is None:
-        return RedirectResponse(url=f"/?need_profile=1&lang={lang}", status_code=303)
+        return RedirectResponse(url=f"/signup/hammerhead?consent=1&error=1&lang={lang}", status_code=303)
 
     state = providers.save_oauth_state(
         provider="hammerhead", code_verifier=None, profile=profile
@@ -354,12 +376,12 @@ def strava_callback(
     if state:
         row = providers.consume_oauth_state(state, provider="strava")
         if not row or row.get("redirect_after") != "login":
-            return RedirectResponse(url="/login?error=failed", status_code=302)
+            return RedirectResponse(url="/?error=failed", status_code=302)
         login_mode = True
 
     if not code:
         if login_mode:
-            return RedirectResponse(url="/login?error=cancelled", status_code=302)
+            return RedirectResponse(url="/?error=cancelled", status_code=302)
         return RedirectResponse(
            url="/auth-cancelled?provider=strava",
            status_code=302
@@ -379,7 +401,7 @@ def strava_callback(
 
     if login_mode:
         if "athlete" not in token_data:
-            return RedirectResponse(url="/login?error=failed", status_code=302)
+            return RedirectResponse(url="/?error=failed", status_code=302)
         expires_at = token_data.get("expires_at")
         return _complete_login(
             request, state, "strava", str(token_data["athlete"]["id"]),
@@ -814,8 +836,8 @@ def _result_page(title: str, emoji: str, message: str) -> str:
     <div class="emoji">{emoji}</div>
     <h1>{title}</h1>
     <p>{message}</p>
-    <p>Za <span class="count" id="c">5</span> sek. wrócisz na stronę łączenia.</p>
-    <a class="btn" href="/">Wróć teraz</a>
+    <p>Za <span class="count" id="c">5</span> sek. wrócisz na stronę logowania.</p>
+    <a class="btn" href="/">Przejdź do logowania</a>
   </main>
 </body>
 </html>"""
@@ -964,18 +986,18 @@ def _complete_login(request: Request, state: str, provider: str, provider_user_i
     """
     cookie_state = request.cookies.get(LOGIN_STATE_COOKIE) or ""
     if not state or not hmac.compare_digest(cookie_state, state):
-        return _login_redirect("/login?error=failed")
+        return _login_redirect("/?error=failed")
 
     try:
         link = providers.find_provider_link(provider, str(provider_user_id))
         if not link or link.get("status") == "revoked":
-            return _login_redirect("/login?error=not_registered")
+            return _login_redirect("/?error=not_registered")
         if save_tokens and access_token and refresh_token:
             providers.update_provider_tokens(link["id"], access_token, refresh_token, expires_at_iso)
         session_token = providers.create_session(link["athlete_id"])
     except Exception as e:
         print(f"[login] {provider} sign-in failed: {e}")
-        return _login_redirect("/login?error=failed")
+        return _login_redirect("/?error=failed")
 
     resp = _login_redirect("/me")
     resp.set_cookie(
@@ -985,10 +1007,11 @@ def _complete_login(request: Request, state: str, provider: str, provider_user_i
     return resp
 
 
-@app.get("/login", response_class=HTMLResponse)
-def login_page(lang: str = "pl", error: str = None):
-    from login_page import render_login_page
-    return HTMLResponse(render_login_page(lang=lang, error=error), headers={"Cache-Control": "no-store"})
+@app.get("/login")
+def login_redirect(request: Request):
+    """The login page is the front page now; keep /login working."""
+    query = request.url.query
+    return RedirectResponse(url="/" + (f"?{query}" if query else ""), status_code=302)
 
 
 @app.get("/login/{provider}")
@@ -1022,7 +1045,7 @@ def login_start(provider: str):
         state = providers.save_oauth_state(provider="hammerhead", code_verifier=None, redirect_after="login")
         url = hammerhead_provider.build_authorize_url(state=state)
     else:
-        return RedirectResponse(url="/login?error=failed", status_code=302)
+        return RedirectResponse(url="/?error=failed", status_code=302)
 
     resp = RedirectResponse(url=url, status_code=302)
     # Bind this round trip to this browser (checked in _complete_login).
@@ -1042,7 +1065,7 @@ def me_page(request: Request, tab: str = "individual", lang: str = "pl"):
         print(f"[me] session lookup failed: {e}")
         athlete = None
     if not athlete:
-        return RedirectResponse(url="/login", status_code=302)
+        return RedirectResponse(url="/", status_code=302)
 
     stats, rides, family, load_error = {}, [], None, False
     try:
