@@ -368,3 +368,32 @@ Implemented in `hammerhead.py`; provider name `hammerhead`.
 - §3(f) forbids combining the API with services "not authorized by Company";
   combining Karoo rides with other providers in one ranking is worth
   confirming with hammerhead.integrations@sram.com.
+
+## Families (migration 013)
+
+After any provider authorization the browser is sent to `/family` ("create a
+family") unless the athlete already has `athletes.family_id`. The parent enters a
+family name and 1..8 members (first name, last name, class such as `5K`; class is
+free text, max 28). **Cancel** creates nothing: the athlete stays individual.
+
+- **Tables:** `families` (existing; `created_by` is now a uuid FK to
+  `athletes`, one family per creator), `family_members` (new, backed up),
+  `family_setup_tokens` (new, ephemeral, not backed up). `athletes.family_id`
+  points at the family.
+- **Atomic write:** the SQL function `create_family()` inserts the family, the
+  members and sets `athletes.family_id` in one transaction (service role only).
+- **Deletion:** deleting the creating athlete (`purge_provider_data`, when their
+  last provider link goes) cascades to the family and its members.
+- **How the form knows who you are:** the OAuth callback stores a one-time token
+  (30 min) in `family_setup_tokens` and sets it as an HttpOnly, Secure,
+  SameSite=Lax cookie scoped to `/family`. Nothing identifying is put in the URL.
+- **Never blocks authorization:** if the family step fails (e.g. migration not run
+  yet) the user simply lands on the normal success page.
+- **Class drop-down placeholder:** `family.CLASS_OPTIONS` is `None` (free text). Set
+  it to a list of classes and the form renders a `<select>` and the server only
+  accepts values from that list.
+- **Not built yet:** viewing rides and ticking which activities count toward the
+  family; joining an existing family by `family_code` (the code is generated and
+  stored but not shown anywhere).
+- **Privacy text** (connect page consent, `/support`) does not yet mention
+  children's names and classes; the family form carries a one-line note instead.

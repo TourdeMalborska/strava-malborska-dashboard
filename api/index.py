@@ -174,7 +174,7 @@ def coros_callback(code: str = None, state: str = None, error: str = None):
         scope=token_data.get("scope", coros_provider.COROS_SCOPES),
     )
 
-    return RedirectResponse(url="/auth-success?provider=coros", status_code=302)
+    return _after_authorization(athlete_id, "coros")
 
 
 import wahoo as wahoo_provider
@@ -233,7 +233,7 @@ def wahoo_callback(code: str = None, state: str = None, error: str = None):
         scope=token_data.get("scope", wahoo_provider.WAHOO_SCOPES),
     )
 
-    return RedirectResponse(url="/auth-success?provider=wahoo", status_code=302)
+    return _after_authorization(athlete_id, "wahoo")
 
 
 import hammerhead as hammerhead_provider
@@ -321,7 +321,7 @@ def hammerhead_callback(code: str = None, state: str = None, error: str = None):
         scope=token_data.get("scope", hammerhead_provider.HAMMERHEAD_SCOPES),
     )
 
-    return RedirectResponse(url="/auth-success?provider=hammerhead", status_code=302)
+    return _after_authorization(athlete_id, "hammerhead")
 
 
 from datetime import datetime
@@ -379,10 +379,7 @@ def strava_callback(
         scope="read,activity:read",
     )
 
-    return RedirectResponse(
-        url="/auth-success?provider=strava",
-        status_code=302
-    )
+    return _after_authorization(athlete_id, "strava")
 
 @app.get("/athletes")
 def get_athletes():
@@ -782,6 +779,118 @@ def _result_page(title: str, emoji: str, message: str) -> str:
   </main>
 </body>
 </html>"""
+
+
+# -------------------------
+# Family setup (after a provider authorization)
+# -------------------------
+FAMILY_COOKIE = "family_setup"
+
+
+def _after_authorization(athlete_id: str, provider: str):
+    """
+    Where to send the browser after a successful provider authorization: the
+    "create a family" page, unless the athlete already has a family. The family
+    step is optional, so any problem here must never fail the authorization.
+    """
+    success = f"/auth-success?provider={provider}"
+    try:
+        if providers.get_athlete_family_id(athlete_id):
+            return RedirectResponse(url=success, status_code=302)
+        token = providers.create_family_setup_token(athlete_id, provider)
+    except Exception as e:
+        print(f"[family] setup skipped for athlete {athlete_id}: {e}")
+        return RedirectResponse(url=success, status_code=302)
+
+    resp = RedirectResponse(url="/family", status_code=302)
+    resp.set_cookie(
+        FAMILY_COOKIE, token, max_age=providers.FAMILY_SETUP_TTL_MINUTES * 60,
+        httponly=True, secure=True, samesite="lax", path="/family",
+    )
+    return resp
+
+
+def _family_done(provider: str):
+    """Leave the family step: clear the cookie, show the usual success page."""
+    from urllib.parse import quote
+    resp = RedirectResponse(url=f"/auth-success?provider={quote(provider or '')}", status_code=303)
+    resp.delete_cookie(FAMILY_COOKIE, path="/family")
+    return resp
+
+
+def _family_html(content: str, status_code: int = 200) -> HTMLResponse:
+    return HTMLResponse(content, status_code=status_code, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/family", response_class=HTMLResponse)
+def family_form(request: Request, lang: str = "pl"):
+    if not providers.get_family_setup_token(request.cookies.get(FAMILY_COOKIE)):
+        return RedirectResponse(url="/", status_code=302)
+    from family_page import render_family_page
+    return _family_html(render_family_page(lang=lang))
+
+
+@app.post("/family")
+async def family_create(request: Request):
+    import family as fam
+    from family_page import render_family_page
+
+    token = request.cookies.get(FAMILY_COOKIE)
+    row = providers.get_family_setup_token(token)
+    if not row:
+        return RedirectResponse(url="/", status_code=303)
+
+    form = await request.form()
+    lang = "en" if form.get("lang") == "en" else "pl"
+    try:
+        rows = int(form.get("rows") or 1)
+    except ValueError:
+        rows = 1
+    family_name, members = fam.parse_family_form(form, rows)
+
+    cleaned = fam.clean_family_input(family_name, members)
+    if cleaned is None:
+        return _family_html(render_family_page(lang, family_name, members, error="invalid"))
+
+    try:
+        providers.create_family(row["athlete_id"], cleaned)
+    except Exception as e:
+        print(f"[family] create failed for athlete {row['athlete_id']}: {e}")
+        return _family_html(render_family_page(lang, family_name, members, error="save"))
+
+    providers.delete_family_setup_token(token)
+    return _family_done(row["provider"])
+
+
+@app.post("/family/add")
+async def family_add_member(request: Request):
+    """Re-render the form with one more member row (no JavaScript needed)."""
+    import family as fam
+    from family_page import render_family_page
+
+    if not providers.get_family_setup_token(request.cookies.get(FAMILY_COOKIE)):
+        return RedirectResponse(url="/", status_code=303)
+
+    form = await request.form()
+    lang = "en" if form.get("lang") == "en" else "pl"
+    try:
+        rows = int(form.get("rows") or 1)
+    except ValueError:
+        rows = 1
+    rows = min(max(rows, 1) + 1, fam.MAX_MEMBERS)
+    family_name, members = fam.parse_family_form(form, rows)
+    return _family_html(render_family_page(lang, family_name, members))
+
+
+@app.post("/family/cancel")
+async def family_cancel(request: Request):
+    """Cancel: no family is created, the athlete stays individual."""
+    token = request.cookies.get(FAMILY_COOKIE)
+    row = providers.get_family_setup_token(token)
+    if not row:
+        return RedirectResponse(url="/", status_code=303)
+    providers.delete_family_setup_token(token)
+    return _family_done(row["provider"])
 
 
 @app.get("/auth-success", response_class=HTMLResponse)
