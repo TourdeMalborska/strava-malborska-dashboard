@@ -1,5 +1,5 @@
 """
-Athlete-facing "connect your device" landing page, with the consent step.
+Athlete-facing "create account" page (/signup), with the consent step.
 
 Mobile-first. Page shell follows the organization branding of
 szkolaprzymalborskiej.pl (light theme; red #f44336 + gold #ffd740; Montserrat +
@@ -22,31 +22,22 @@ PROVIDERS = [
     ("Wahoo",            "wahoo",  "/auth/wahoo",  "#1E73BE", "live"),
     ("Garmin Connect",   "garmin", None,           "#007CC3", "soon"),
     ("Polar",            "polar",  None,           "#E4002B", "soon"),
-    ("Hammerhead Karoo", "hammerhead", "/auth/hammerhead", "#111827", "live"),
+    ("Hammerhead Karoo", "hammerhead", "/signup/hammerhead", "#111827", "live"),
     ("Suunto",           "suunto", None,           "#1A1A1A", "soon"),
 ]
 
 TEXT = {
     "pl": {
         "html_lang": "pl",
-        "title": "Tour de Malborska — Połącz urządzenie",
-        "tagline": "Połącz swoje konto sportowe, aby dołączyć do klubowego rankingu kilometrów.",
+        "title": "Tour de Malborska — Utwórz konto",
+        "tagline": "Utwórz konto, aby dołączyć do klubowego rankingu kilometrów. Wybierz serwis, z którego będziemy pobierać Twoje aktywności.",
         "need_consent": "Aby kontynuować, zapoznaj się z informacją poniżej i zaznacz zgodę.",
-        "need_profile": "Aby połączyć Hammerhead Karoo, podaj imię, nazwisko i płeć (lub wybierz „Wolę nie podawać”).",
-        "profile_title": "Twoje dane do rankingu",
-        "profile_hint": ("Hammerhead Karoo (i Garmin) nie udostępniają imienia ani płci. Wypełnij te pola "
-                         "tylko, jeśli łączysz Hammerhead Karoo. W pozostałych serwisach pobierzemy te dane "
-                         "z Twojego konta."),
-        "first_name": "Imię",
-        "last_name": "Nazwisko",
-        "sex": "Płeć",
-        "sex_options": [("", "Wybierz…"), ("F", "Kobieta"), ("M", "Mężczyzna"), ("N", "Wolę nie podawać")],
-        "consent_title": "Zanim połączysz konto",
+        "consent_title": "Zanim utworzysz konto",
         "consent_intro": "Przeczytaj, jak przetwarzamy Twoje dane:",
         "items": [
             ("Jakie dane pobieramy:",
              "imię i nazwisko (lub pseudonim) z Twojego konta, płeć (jeśli jest podana) "
-             "— a jeśli dostawca ich nie udostępnia (np. Hammerhead Karoo), dane wpisane przez Ciebie na tej stronie, "
+             "— a jeśli dostawca ich nie udostępnia (np. Hammerhead Karoo), dane wpisane przez Ciebie podczas zakładania konta, "
              "oraz dla każdej aktywności: datę, rodzaj sportu, dystans, czas ruchu, nazwę "
              "i informację, czy została wpisana ręcznie."),
             ("Jak je pobieramy:",
@@ -80,32 +71,24 @@ TEXT = {
         "check": ("Mam ukończone 18 lat. Zapoznałem(-am) się z powyższym i wyrażam zgodę na "
                   "przetwarzanie moich danych w opisany sposób, w tym na pokazywanie mojego "
                   "imienia i nazwiska oraz miesięcznych sum administratorom rankingu."),
-        "connect": "Połącz z",
+        "connect": "Utwórz konto przez",
+        "have_account": "Masz już konto?",
         "soon": "Wkrótce",
         "footer": "ranking klubowy",
         "login": "Zaloguj się",
-        "other_lang": ("English", "/?lang=en"),
+        "other_lang": ("English", "/signup?lang=en"),
     },
     "en": {
         "html_lang": "en",
-        "title": "Tour de Malborska — Connect your device",
-        "tagline": "Connect your sports account to join the club's kilometre ranking.",
+        "title": "Tour de Malborska — Create account",
+        "tagline": "Create an account to join the club's kilometre ranking. Choose the service we will read your activities from.",
         "need_consent": "To continue, read the information below and tick the consent box.",
-        "need_profile": "To connect Hammerhead Karoo, enter your first name, last name and sex (or choose “Prefer not to say”).",
-        "profile_title": "Your ranking details",
-        "profile_hint": ("Hammerhead Karoo (and Garmin) do not share your name or sex. Fill in these fields "
-                         "only if you are connecting Hammerhead Karoo. For other providers we read them "
-                         "from your account."),
-        "first_name": "First name",
-        "last_name": "Last name",
-        "sex": "Sex",
-        "sex_options": [("", "Select…"), ("F", "Female"), ("M", "Male"), ("N", "Prefer not to say")],
-        "consent_title": "Before you connect",
+        "consent_title": "Before you create an account",
         "consent_intro": "Please read how we process your data:",
         "items": [
             ("What we collect:",
              "your name (or nickname) from your account, sex (if provided) — or, if the provider "
-             "does not share them (e.g. Hammerhead Karoo), what you enter on this page — and for each "
+             "does not share them (e.g. Hammerhead Karoo), what you enter during sign-up — and for each "
              "activity: date, sport type, distance, moving time, name, and whether it was "
              "entered manually."),
             ("How we collect it:",
@@ -138,11 +121,12 @@ TEXT = {
         "check": ("I am at least 18 years old. I have read the above and consent to my data "
                   "being processed as described, including showing my name and monthly totals "
                   "to the ranking administrators."),
-        "connect": "Connect with",
+        "connect": "Create account with",
+        "have_account": "Already have an account?",
         "soon": "Soon",
         "footer": "club ranking",
         "login": "Sign in",
-        "other_lang": ("Polski", "/?lang=pl"),
+        "other_lang": ("Polski", "/signup?lang=pl"),
     },
 }
 
@@ -153,16 +137,17 @@ def _button(label, color, path, status, t, slug=""):
         # Strava's Brand Guidelines (no recolouring, resizing artefacts, filters
         # or animation). Height 48px = the @1x size Strava specifies.
         from strava_button import STRAVA_BUTTON_DATA_URI, STRAVA_BUTTON_HEIGHT_PX
+        # The artwork stays untouched (237x48, #FC5200); the row around it is
+        # full width in the same colour so it lines up with the other buttons.
         return (
-            f'<button class="btn-strava" type="submit" formaction="{path}" '
-            f'aria-label="Connect with Strava">'
+            f'<div class="btn-strava-row"><button class="btn-strava" type="submit" '
+            f'formaction="{path}" aria-label="Connect with Strava">'
             f'<img src="{STRAVA_BUTTON_DATA_URI}" alt="Connect with Strava" '
-            f'height="{STRAVA_BUTTON_HEIGHT_PX}"></button>'
+            f'height="{STRAVA_BUTTON_HEIGHT_PX}"></button></div>'
         )
     if status == "live" and path:
-        method = ' formmethod="post"' if slug == "hammerhead" else ""
         return (
-            f'<button class="btn" type="submit" formaction="{path}"{method} style="--brand:{color}">'
+            f'<button class="btn" type="submit" formaction="{path}" style="--brand:{color}">'
             f'<span class="btn-label">{t["connect"]} {label}</span>'
             f'<span class="btn-arrow" aria-hidden="true">&rarr;</span></button>'
         )
@@ -174,8 +159,7 @@ def _button(label, color, path, status, t, slug=""):
     )
 
 
-def render_connect_page(lang: str = "pl", need_consent: bool = False,
-                        need_profile: bool = False) -> str:
+def render_connect_page(lang: str = "pl", need_consent: bool = False) -> str:
     lang = "en" if lang == "en" else "pl"
     t = TEXT[lang]
     other_label, other_href = t["other_lang"]
@@ -187,11 +171,6 @@ def render_connect_page(lang: str = "pl", need_consent: bool = False,
         f"<li><strong>{b}</strong> {txt}</li>" for (b, txt) in t["items"]
     )
     notice = f'<div class="notice" role="alert">{t["need_consent"]}</div>' if need_consent else ""
-    if need_profile:
-        notice += f'<div class="notice" role="alert">{t["need_profile"]}</div>'
-    sex_options = "".join(
-        f'<option value="{v}">{label}</option>' for (v, label) in t["sex_options"]
-    )
     support_href = "/support?lang=en" if lang == "en" else "/support"
 
     page = """<!DOCTYPE html>
@@ -244,11 +223,6 @@ def render_connect_page(lang: str = "pl", need_consent: bool = False,
     .consent a { color: var(--brand-red); }
     .check { display: flex; gap: 10px; align-items: flex-start; margin: 14px 0 16px; padding: 12px; border: 1px solid var(--ring); border-radius: 12px; background: #fcfcfc; font-size: 0.86rem; line-height: 1.45; cursor: pointer; }
     .check input { width: 20px; height: 20px; margin: 2px 0 0; flex: 0 0 auto; accent-color: var(--brand-red); }
-    .profile { margin: 14px 0 0; padding: 12px; border: 1px solid var(--ring); border-radius: 12px; background: #fcfcfc; }
-    .profile h2 { font-family: 'Montserrat', sans-serif; font-size: 0.95rem; font-weight: 700; margin: 0 0 4px; }
-    .profile p { margin: 0 0 10px; color: var(--muted); font-size: 0.82rem; line-height: 1.45; }
-    .profile label { display: block; font-size: 0.82rem; font-weight: 500; margin: 8px 0 4px; }
-    .profile input, .profile select { width: 100%; padding: 11px 12px; font: inherit; font-size: 1rem; border: 1px solid var(--ring); border-radius: 10px; background: #fff; color: var(--text); }
     .list { display: flex; flex-direction: column; gap: 12px; }
     .btn {
       display: flex; align-items: center; justify-content: space-between; gap: 12px;
@@ -262,6 +236,10 @@ def render_connect_page(lang: str = "pl", need_consent: bool = False,
     /* Official Strava button: leave the artwork untouched (no filter/hover effects). */
     .btn-strava { appearance: none; -webkit-appearance: none; background: none; border: 0; padding: 0; margin: 0; cursor: pointer; display: block; line-height: 0; width: fit-content; -webkit-tap-highlight-color: transparent; }
     .btn-strava img { display: block; height: 48px; width: auto; }
+    .btn-strava-row { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 56px; border-radius: 12px; background: #FC5200; }
+    .btn-strava-row .btn-strava { width: 100%; min-height: 56px; display: flex; align-items: center; justify-content: center; border-radius: 12px; }
+    .signin { margin: 18px 0 0; text-align: center; color: var(--muted); font-size: 0.92rem; }
+    .signin a { color: var(--brand-red); font-weight: 600; text-decoration: none; }
     .btn-strava:focus-visible { outline: 3px solid #212121; outline-offset: 3px; border-radius: 6px; }
     .btn:active { transform: scale(0.985); }
     .btn:hover { filter: brightness(1.08); }
@@ -288,7 +266,8 @@ def render_connect_page(lang: str = "pl", need_consent: bool = False,
     </div>
 
     __NOTICE__
-    <form class="card" method="get" action="/">
+    <form class="card" method="get" action="/signup">
+      <input type="hidden" name="lang" value="__HTML_LANG__">
       <section class="consent" aria-labelledby="consent-h">
         <h2 id="consent-h">__CONSENT_TITLE__</h2>
         <p>__CONSENT_INTRO__</p>
@@ -296,18 +275,6 @@ def render_connect_page(lang: str = "pl", need_consent: bool = False,
 __ITEMS__
         </ul>
         <p class="more">__MORE__ <a href="__SUPPORT_HREF__">__SUPPORT__</a></p>
-      </section>
-
-      <section class="profile" aria-labelledby="profile-h">
-        <h2 id="profile-h">__PROFILE_TITLE__</h2>
-        <p>__PROFILE_HINT__</p>
-        <label for="first_name">__FIRST_NAME__</label>
-        <input id="first_name" name="first_name" type="text" maxlength="50" autocomplete="given-name">
-        <label for="last_name">__LAST_NAME__</label>
-        <input id="last_name" name="last_name" type="text" maxlength="50" autocomplete="family-name">
-        <label for="sex">__SEX__</label>
-        <select id="sex" name="sex">__SEX_OPTIONS__</select>
-        <input type="hidden" name="lang" value="__HTML_LANG__">
       </section>
 
       <label class="check">
@@ -320,9 +287,10 @@ __ITEMS__
       </div>
     </form>
 
+    <p class="signin">__HAVE_ACCOUNT__ <a href="__LOGIN_HREF__">__LOGIN__</a></p>
+
     <div class="footer">
       Tour de Malborska &middot; __FOOTER__ &middot;
-      <a href="__LOGIN_HREF__">__LOGIN__</a> &middot;
       <a href="__SUPPORT_HREF__">__SUPPORT__</a> &middot;
       <a href="__OTHER_HREF__">__OTHER_LABEL__</a><br>
       <a href="https://szkolaprzymalborskiej.pl/">szkolaprzymalborskiej.pl</a>
@@ -344,15 +312,10 @@ __ITEMS__
         "__SUPPORT__": t["support"],
         "__CHECK__": t["check"],
         "__BUTTONS__": buttons,
-        "__PROFILE_TITLE__": t["profile_title"],
-        "__PROFILE_HINT__": t["profile_hint"],
-        "__FIRST_NAME__": t["first_name"],
-        "__LAST_NAME__": t["last_name"],
-        "__SEX__": t["sex"],
-        "__SEX_OPTIONS__": sex_options,
         "__FOOTER__": t["footer"],
         "__LOGIN__": t["login"],
-        "__LOGIN_HREF__": "/login?lang=en" if lang == "en" else "/login",
+        "__HAVE_ACCOUNT__": t["have_account"],
+        "__LOGIN_HREF__": "/?lang=en" if lang == "en" else "/",
         "__OTHER_HREF__": other_href,
         "__OTHER_LABEL__": other_label,
     }
