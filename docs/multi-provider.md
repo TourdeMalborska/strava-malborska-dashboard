@@ -397,3 +397,33 @@ free text, max 28). **Cancel** creates nothing: the athlete stays individual.
   stored but not shown anywhere).
 - **Privacy text** (connect page consent, `/support`) does not yet mention
   children's names and classes; the family form carries a one-line note instead.
+
+## Athlete sign-in and the /me page (migration 014)
+
+Athletes sign in with a provider they already connected (Strava, COROS, Wahoo,
+Hammerhead; Garmin has no OAuth flow yet, so Garmin-only athletes cannot sign in).
+`/login` lists the buttons; `/login/<provider>` starts the OAuth round trip.
+
+- **Same apps, same redirect URIs.** Sign-in reuses each provider's registered
+  callback (`/auth/<provider>/callback`). The stored one-time state carries
+  `redirect_after='login'`, which tells the callback to sign in instead of connect.
+  The Strava connect flow still sends no state; only sign-in does.
+- **No onboarding by login.** An account that is not already connected (or whose
+  link is `revoked`) gets "not registered" and nothing is created or stored.
+  Consent is only given on the connect page.
+- **Login CSRF protection.** `/login/<provider>` also sets a short-lived HttpOnly
+  `login_state` cookie; the callback must see the same value as the `state`
+  parameter, so a link crafted by someone else cannot sign you in as them.
+- **Tokens on login.** For a known account the new tokens replace the stored ones
+  (a new authorization can invalidate the old refresh token). Skipped if no refresh
+  token came back, or (Strava) if the user unticked `activity:read`.
+- **Session.** `athlete_sessions` holds a SHA-256 hash of the cookie token (cookie
+  `mal_session`: HttpOnly, Secure, SameSite=Lax, 14 days). `POST /logout` deletes
+  it. Deleting the athlete deletes their sessions.
+- **/me.** Tab *Individual*: this month's cycling km/hours/activities (same rule as
+  the dashboard view, via `athlete_month_stats`) and the latest 60 activities with
+  a "counts toward the ranking" flag (`athlete_recent_activities`). Tab *Family*
+  appears only when `athletes.family_id` is set: family name and members. Family
+  statistics are a placeholder until activities can be marked as family.
+- **If migration 014 is not run:** `/login` and the OAuth round trips fail with
+  "sign-in failed"; `/me` cannot be reached. Nothing else is affected.

@@ -83,6 +83,7 @@ TEXT = {
         "connect": "Połącz z",
         "soon": "Wkrótce",
         "footer": "ranking klubowy",
+        "login": "Zaloguj się",
         "other_lang": ("English", "/?lang=en"),
     },
     "en": {
@@ -140,6 +141,7 @@ TEXT = {
         "connect": "Connect with",
         "soon": "Soon",
         "footer": "club ranking",
+        "login": "Sign in",
         "other_lang": ("Polski", "/?lang=pl"),
     },
 }
@@ -320,6 +322,7 @@ __ITEMS__
 
     <div class="footer">
       Tour de Malborska &middot; __FOOTER__ &middot;
+      <a href="__LOGIN_HREF__">__LOGIN__</a> &middot;
       <a href="__SUPPORT_HREF__">__SUPPORT__</a> &middot;
       <a href="__OTHER_HREF__">__OTHER_LABEL__</a><br>
       <a href="https://szkolaprzymalborskiej.pl/">szkolaprzymalborskiej.pl</a>
@@ -348,6 +351,8 @@ __ITEMS__
         "__SEX__": t["sex"],
         "__SEX_OPTIONS__": sex_options,
         "__FOOTER__": t["footer"],
+        "__LOGIN__": t["login"],
+        "__LOGIN_HREF__": "/login?lang=en" if lang == "en" else "/login",
         "__OTHER_HREF__": other_href,
         "__OTHER_LABEL__": other_label,
     }

@@ -207,6 +207,101 @@ def create_family(athlete_id: str, cleaned: Dict[str, Any]) -> str:
 
 
 # -------------------------
+# Athlete sessions (login through a connected provider; migration 014)
+# -------------------------
+SESSION_TTL_DAYS = 14
+
+
+def _hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def create_session(athlete_id: str) -> str:
+    """
+    Start a login session and return the cookie token. Only its SHA-256 hash is
+    stored. A fresh token is issued on every login (no session fixation).
+    Expired sessions are swept on each new login.
+    """
+    now = datetime.now(timezone.utc)
+    supabase.table("athlete_sessions").delete().lt("expires_at", now.isoformat()).execute()
+    token = secrets.token_urlsafe(32)
+    supabase.table("athlete_sessions").insert({
+        "token_hash": _hash_token(token),
+        "athlete_id": athlete_id,
+        "expires_at": (now + timedelta(days=SESSION_TTL_DAYS)).isoformat(),
+    }).execute()
+    return token
+
+
+def get_session_athlete_id(token: Optional[str]) -> Optional[str]:
+    """athlete_id for a valid, unexpired session token, else None."""
+    if not token:
+        return None
+    res = (
+        supabase.table("athlete_sessions")
+        .select("athlete_id,expires_at")
+        .eq("token_hash", _hash_token(token))
+        .limit(1)
+        .execute()
+    )
+    rows = res.data or []
+    if not rows:
+        return None
+    try:
+        exp = datetime.fromisoformat(str(rows[0]["expires_at"]).replace("Z", "+00:00"))
+    except (KeyError, ValueError):
+        return None
+    return rows[0]["athlete_id"] if exp >= datetime.now(timezone.utc) else None
+
+
+def delete_session(token: Optional[str]) -> None:
+    if token:
+        supabase.table("athlete_sessions").delete().eq("token_hash", _hash_token(token)).execute()
+
+
+def get_athlete_profile(athlete_id: str) -> Optional[Dict[str, Any]]:
+    """firstname / lastname / family_id for the signed-in athlete."""
+    res = (
+        supabase.table("athletes")
+        .select("athlete_id,firstname,lastname,family_id")
+        .eq("athlete_id", athlete_id)
+        .limit(1)
+        .execute()
+    )
+    rows = res.data or []
+    return rows[0] if rows else None
+
+
+def get_family(family_id: str) -> Optional[Dict[str, Any]]:
+    """Family name plus its members (ordered as entered)."""
+    fam = (
+        supabase.table("families").select("id,family_name")
+        .eq("id", family_id).limit(1).execute().data or []
+    )
+    if not fam:
+        return None
+    members = (
+        supabase.table("family_members").select("first_name,last_name,class_name")
+        .eq("family_id", family_id).order("position").execute().data or []
+    )
+    return {"family_name": fam[0]["family_name"], "members": members}
+
+
+def get_month_stats(athlete_id: str) -> Dict[str, Any]:
+    """This month: activity_count, cycling_km, cycling_hours (same rule as the dashboard)."""
+    res = supabase.rpc("athlete_month_stats", {"p_athlete_id": athlete_id}).execute()
+    return res.data or {}
+
+
+def get_recent_activities(athlete_id: str, limit: int = 60) -> List[Dict[str, Any]]:
+    """Latest activities with a `counted` flag (counts toward the ranking)."""
+    res = supabase.rpc(
+        "athlete_recent_activities", {"p_athlete_id": athlete_id, "p_limit": limit}
+    ).execute()
+    return res.data or []
+
+
+# -------------------------
 # Provider links + tokens
 # -------------------------
 def find_provider_link(provider: str, provider_user_id: str) -> Optional[Dict[str, Any]]:

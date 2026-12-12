@@ -126,7 +126,7 @@ def auth_coros(consent: str = None):
 
 
 @app.get("/auth/coros/callback")
-def coros_callback(code: str = None, state: str = None, error: str = None):
+def coros_callback(request: Request, code: str = None, state: str = None, error: str = None):
     """
     COROS OAuth callback. Validates state, exchanges the code (PKCE), resolves
     the COROS account identity, and stores an athlete_providers link for a new
@@ -154,6 +154,10 @@ def coros_callback(code: str = None, state: str = None, error: str = None):
         expires_at_iso = (
             datetime.now(timezone.utc) + timedelta(seconds=int(token_data["expires_in"]))
         ).isoformat()
+
+    if state_row.get("redirect_after") == "login":
+        return _complete_login(request, state, "coros", coros_user_id, token_data.get("access_token"),
+                               token_data.get("refresh_token"), expires_at_iso)
 
     existing = providers.find_provider_link("coros", coros_user_id)
     if existing:
@@ -192,7 +196,7 @@ def auth_wahoo(consent: str = None):
 
 
 @app.get("/auth/wahoo/callback")
-def wahoo_callback(code: str = None, state: str = None, error: str = None):
+def wahoo_callback(request: Request, code: str = None, state: str = None, error: str = None):
     """
     Wahoo OAuth callback. Validates state, exchanges the code, resolves the
     Wahoo account identity, and links it to a canonical athlete (model B).
@@ -214,6 +218,10 @@ def wahoo_callback(code: str = None, state: str = None, error: str = None):
         expires_at_iso = (
             datetime.now(timezone.utc) + timedelta(seconds=int(token_data["expires_in"]))
         ).isoformat()
+
+    if state_row.get("redirect_after") == "login":
+        return _complete_login(request, state, "wahoo", wahoo_user_id, access_token,
+                               token_data.get("refresh_token"), expires_at_iso)
 
     existing = providers.find_provider_link("wahoo", wahoo_user_id)
     if existing:
@@ -278,7 +286,7 @@ async def auth_hammerhead(request: Request):
 
 
 @app.get("/auth/hammerhead/callback")
-def hammerhead_callback(code: str = None, state: str = None, error: str = None):
+def hammerhead_callback(request: Request, code: str = None, state: str = None, error: str = None):
     """
     Hammerhead OAuth callback. Validates state, exchanges the code, takes the
     user id from the token response and links it to a canonical athlete.
@@ -293,6 +301,11 @@ def hammerhead_callback(code: str = None, state: str = None, error: str = None):
 
     token_data = hammerhead_provider.exchange_code(code=code)
     hammerhead_user_id = hammerhead_provider.resolve_user_id(token_data)
+
+    if state_row.get("redirect_after") == "login":
+        return _complete_login(request, state, "hammerhead", hammerhead_user_id, token_data.get("access_token"),
+                               token_data.get("refresh_token"),
+                               hammerhead_provider.expires_at_from(token_data))
 
     # Name/sex typed by the athlete on the connect page (None only for an OAuth
     # round trip started before this change; then the placeholder is used).
@@ -329,11 +342,24 @@ from datetime import datetime
 
 @app.get("/auth/strava/callback")
 def strava_callback(
+    request: Request,
     code: str = None,
-    error: str = None
+    error: str = None,
+    state: str = None,
+    scope: str = None,
 ):
+    # The connect flow never sends a state; only the sign-in flow (/login/strava)
+    # does, and it must match a stored one-time state marked for login.
+    login_mode = False
+    if state:
+        row = providers.consume_oauth_state(state, provider="strava")
+        if not row or row.get("redirect_after") != "login":
+            return RedirectResponse(url="/login?error=failed", status_code=302)
+        login_mode = True
 
     if not code:
+        if login_mode:
+            return RedirectResponse(url="/login?error=cancelled", status_code=302)
         return RedirectResponse(
            url="/auth-cancelled?provider=strava",
            status_code=302
@@ -350,6 +376,20 @@ def strava_callback(
     )
 
     token_data = response.json()
+
+    if login_mode:
+        if "athlete" not in token_data:
+            return RedirectResponse(url="/login?error=failed", status_code=302)
+        expires_at = token_data.get("expires_at")
+        return _complete_login(
+            request, state, "strava", str(token_data["athlete"]["id"]),
+            token_data.get("access_token"), token_data.get("refresh_token"),
+            providers.epoch_to_iso(expires_at) if expires_at else None,
+            # If the user unticked "view activities" on Strava's screen, keep the
+            # stored (fully scoped) tokens instead of replacing them.
+            save_tokens="activity:read" in (scope or ""),
+        )
+
     athlete = token_data["athlete"]
     strava_user_id = str(athlete["id"])
 
@@ -891,6 +931,147 @@ async def family_cancel(request: Request):
         return RedirectResponse(url="/", status_code=303)
     providers.delete_family_setup_token(token)
     return _family_done(row["provider"])
+
+
+# -------------------------
+# Athlete sign-in (through a provider the athlete already connected) + /me
+# -------------------------
+SESSION_COOKIE = "mal_session"
+LOGIN_STATE_COOKIE = "login_state"
+
+
+def _login_redirect(url: str):
+    """Redirect and drop the one-time login-state cookie."""
+    resp = RedirectResponse(url=url, status_code=302)
+    resp.delete_cookie(LOGIN_STATE_COOKIE, path="/auth")
+    return resp
+
+
+def _complete_login(request: Request, state: str, provider: str, provider_user_id,
+                    access_token, refresh_token, expires_at_iso, save_tokens: bool = True):
+    """
+    Finish a sign-in OAuth round trip. The provider has proven who the user is;
+    we only accept accounts that are ALREADY connected (consent was given on the
+    connect page). Nothing is created for an unknown account.
+
+    The state must match the cookie set by /login/<provider>: it ties the round
+    trip to the browser that started it, so a victim cannot be signed in as
+    someone else by opening an attacker's callback link (login CSRF).
+
+    For a known account the freshly issued tokens replace the stored ones (a new
+    authorization can invalidate the old refresh token), unless the provider did
+    not return a refresh token or the granted scope is too small.
+    """
+    cookie_state = request.cookies.get(LOGIN_STATE_COOKIE) or ""
+    if not state or not hmac.compare_digest(cookie_state, state):
+        return _login_redirect("/login?error=failed")
+
+    try:
+        link = providers.find_provider_link(provider, str(provider_user_id))
+        if not link or link.get("status") == "revoked":
+            return _login_redirect("/login?error=not_registered")
+        if save_tokens and access_token and refresh_token:
+            providers.update_provider_tokens(link["id"], access_token, refresh_token, expires_at_iso)
+        session_token = providers.create_session(link["athlete_id"])
+    except Exception as e:
+        print(f"[login] {provider} sign-in failed: {e}")
+        return _login_redirect("/login?error=failed")
+
+    resp = _login_redirect("/me")
+    resp.set_cookie(
+        SESSION_COOKIE, session_token, max_age=providers.SESSION_TTL_DAYS * 86400,
+        httponly=True, secure=True, samesite="lax", path="/",
+    )
+    return resp
+
+
+@app.get("/login", response_class=HTMLResponse)
+def login_page(lang: str = "pl", error: str = None):
+    from login_page import render_login_page
+    return HTMLResponse(render_login_page(lang=lang, error=error), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/login/{provider}")
+def login_start(provider: str):
+    """
+    Start a sign-in OAuth round trip. Same provider apps and redirect URIs as the
+    connect flow; the stored state is marked redirect_after='login' so the
+    callback knows to sign in instead of connecting.
+    """
+    provider = provider.lower()
+    if provider == "strava":
+        from urllib.parse import urlencode
+        state = providers.save_oauth_state(provider="strava", code_verifier=None, redirect_after="login")
+        url = "https://www.strava.com/oauth/authorize?" + urlencode({
+            "client_id": STRAVA_CLIENT_ID,
+            "response_type": "code",
+            "redirect_uri": STRAVA_REDIRECT_URI,
+            "approval_prompt": "auto",          # no re-prompt for an already authorized app
+            "scope": "read,activity:read",      # same scope as connect, so tokens stay equivalent
+            "state": state,
+        })
+    elif provider == "coros":
+        pkce = providers.generate_pkce()
+        state = providers.save_oauth_state(
+            provider="coros", code_verifier=pkce["code_verifier"], redirect_after="login")
+        url = coros_provider.build_authorize_url(state=state, code_challenge=pkce["code_challenge"])
+    elif provider == "wahoo":
+        state = providers.save_oauth_state(provider="wahoo", code_verifier=None, redirect_after="login")
+        url = wahoo_provider.build_authorize_url(state=state)
+    elif provider == "hammerhead":
+        state = providers.save_oauth_state(provider="hammerhead", code_verifier=None, redirect_after="login")
+        url = hammerhead_provider.build_authorize_url(state=state)
+    else:
+        return RedirectResponse(url="/login?error=failed", status_code=302)
+
+    resp = RedirectResponse(url=url, status_code=302)
+    # Bind this round trip to this browser (checked in _complete_login).
+    resp.set_cookie(LOGIN_STATE_COOKIE, state, max_age=900, httponly=True,
+                    secure=True, samesite="lax", path="/auth")
+    return resp
+
+
+@app.get("/me", response_class=HTMLResponse)
+def me_page(request: Request, tab: str = "individual", lang: str = "pl"):
+    from me_page import render_me_page
+
+    try:
+        athlete_id = providers.get_session_athlete_id(request.cookies.get(SESSION_COOKIE))
+        athlete = providers.get_athlete_profile(athlete_id) if athlete_id else None
+    except Exception as e:
+        print(f"[me] session lookup failed: {e}")
+        athlete = None
+    if not athlete:
+        return RedirectResponse(url="/login", status_code=302)
+
+    stats, rides, family, load_error = {}, [], None, False
+    try:
+        stats = providers.get_month_stats(athlete_id)
+        rides = providers.get_recent_activities(athlete_id)
+    except Exception as e:
+        print(f"[me] activity load failed for {athlete_id}: {e}")
+        load_error = True
+    if athlete.get("family_id"):
+        try:
+            family = providers.get_family(athlete["family_id"])
+        except Exception as e:
+            print(f"[me] family load failed for {athlete_id}: {e}")
+            load_error = True
+
+    html = render_me_page(lang, tab, athlete, stats, rides, family, load_error)
+    return HTMLResponse(html, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/logout")
+def logout(request: Request):
+    """POST only; the SameSite=Lax cookie is not sent on cross-site POSTs."""
+    try:
+        providers.delete_session(request.cookies.get(SESSION_COOKIE))
+    except Exception as e:
+        print(f"[logout] could not delete session: {e}")
+    resp = RedirectResponse(url="/", status_code=303)
+    resp.delete_cookie(SESSION_COOKIE, path="/")
+    return resp
 
 
 @app.get("/auth-success", response_class=HTMLResponse)
