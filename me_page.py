@@ -16,7 +16,7 @@ from site_style import BASE_CSS, FONTS_LINK
 
 PROVIDER_LABELS = {
     "strava": "Strava", "coros": "COROS", "wahoo": "Wahoo",
-    "hammerhead": "Hammerhead", "garmin": "Garmin",
+    "hammerhead": "Hammerhead", "garmin": "Garmin", "polar": "Polar",
 }
 
 TEXT = {

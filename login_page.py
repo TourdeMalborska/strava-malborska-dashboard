@@ -21,6 +21,7 @@ LOGIN_PROVIDERS = [
     ("Strava", "strava", "#FC4C02"),
     ("COROS", "coros", "#000000"),
     ("Wahoo", "wahoo", "#1E73BE"),
+    ("Polar", "polar", "#E4002B"),
     ("Hammerhead Karoo", "hammerhead", "#111827"),
 ]
 

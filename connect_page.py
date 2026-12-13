@@ -21,7 +21,7 @@ PROVIDERS = [
     ("COROS",            "coros",  "/auth/coros",  "#000000", "live"),
     ("Wahoo",            "wahoo",  "/auth/wahoo",  "#1E73BE", "live"),
     ("Garmin Connect",   "garmin", None,           "#007CC3", "soon"),
-    ("Polar",            "polar",  None,           "#E4002B", "soon"),
+    ("Polar",            "polar",  "/auth/polar",  "#E4002B", "live"),
     ("Hammerhead Karoo", "hammerhead", "/signup/hammerhead", "#111827", "live"),
     ("Suunto",           "suunto", None,           "#1A1A1A", "soon"),
 ]
@@ -41,7 +41,7 @@ TEXT = {
              "oraz dla każdej aktywności: datę, rodzaj sportu, dystans, czas ruchu, nazwę "
              "i informację, czy została wpisana ręcznie."),
             ("Jak je pobieramy:",
-             "automatycznie, przez oficjalne API wybranego dostawcy (np. Strava, COROS, Wahoo, "
+             "automatycznie, przez oficjalne API wybranego dostawcy (np. Strava, COROS, Wahoo, Polar, "
              "Hammerhead Karoo), "
              "dopiero po Twojej autoryzacji, regularnie (obecnie co godzinę). "
              "Pobieramy wyłącznie dane z Twojego konta."),
@@ -93,7 +93,7 @@ TEXT = {
              "entered manually."),
             ("How we collect it:",
              "automatically, through the official API of the provider you choose (e.g. Strava, "
-             "COROS, Wahoo, Hammerhead Karoo), only after you authorize it, on a regular "
+             "COROS, Wahoo, Polar, Hammerhead Karoo), only after you authorize it, on a regular "
              "schedule (currently "
              "hourly). We only read data from your own account."),
             ("What it is used for and who sees it:",

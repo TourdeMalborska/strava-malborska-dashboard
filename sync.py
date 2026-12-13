@@ -13,6 +13,7 @@ import coros
 import garmin
 import wahoo
 import hammerhead
+import polar
 
 # Per-provider sync handlers. Each returns the number of activities saved.
 def _sync_strava_link(link, start_ts, end_ts) -> int:
@@ -55,6 +56,16 @@ def _sync_hammerhead_link(link, start_ts, end_ts) -> int:
     return len(records) if records else 0
 
 
+def _sync_polar_link(link, start_ts, end_ts) -> int:
+    # Polar tokens do not expire and cannot be refreshed; the stored one is used
+    # until Polar rejects it (then the link goes to 'error' and the athlete must
+    # reconnect). polar.get_activities_range ignores the window on purpose.
+    access_token = polar.refresh_link_token(link)
+    records = polar.get_activities_range(access_token, start_ts, end_ts)
+    polar.save_activities(records, athlete_id=link["athlete_id"])
+    return len(records) if records else 0
+
+
 # provider -> handler.
 _PROVIDER_SYNC = {
     "strava": _sync_strava_link,
@@ -62,6 +73,7 @@ _PROVIDER_SYNC = {
     "garmin": _sync_garmin_link,
     "wahoo": _sync_wahoo_link,
     "hammerhead": _sync_hammerhead_link,
+    "polar": _sync_polar_link,
 }
 
 
