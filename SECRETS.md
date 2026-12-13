@@ -79,11 +79,14 @@ which Infisical must NOT manage — see the section below.)
 | `HAMMERHEAD_CLIENT_ID` | `hammerhead.py` | Secret | ✅ added | ✅ | Hammerhead OAuth app ID. |
 | `HAMMERHEAD_CLIENT_SECRET` | `hammerhead.py` | Secret | ✅ added | ✅ | Hammerhead OAuth app secret. |
 | `HAMMERHEAD_REDIRECT_URI` | `hammerhead.py` | Config | ⬜ optional | — | Defaults to the prod callback. |
+| `POLAR_CLIENT_ID` | `polar.py` | Secret | ✅ added | ❌ **add before deploy** | Polar AccessLink client id (admin.polaraccesslink.com). |
+| `POLAR_CLIENT_SECRET` | `polar.py` | Secret | ✅ added | ❌ **add before deploy** | Polar AccessLink client secret. |
+| `POLAR_REDIRECT_URI` / `POLAR_API_HOST` | `polar.py` | Config | ⬜ optional | — | Default to the prod callback / `https://www.polaraccesslink.com`. The redirect URI must also be registered for the client in the Polar admin. |
 | `SUPPORT_EMAIL` | `api/index.py` | Config | ✅ added | ✅ | Contact email on `/support`; falls back to the school website. |
 | `STRAVA_ACCESS_TOKEN` | `api/index.py` | Secret | ⬜ optional | ❌ missing | Test-only (`/activities`); not needed in normal operation. |
 
-**Reserved / future keys in Infisical `prod/app`** (no code reads them yet):
-`POLAR_CLIENT_ID`, `POLAR_CLIENT_SECRET` (Polar integration).
+**Polar:** `POLAR_CLIENT_ID` and `POLAR_CLIENT_SECRET` are read by `polar.py`. Because the
+Infisical → Vercel sync is off, they must be added to Vercel by hand.
 
 **Not yet synced:** the Infisical → Vercel sync is OFF by decision. Before enabling
 it: (1) exclude `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`, which in Vercel are

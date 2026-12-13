@@ -447,3 +447,40 @@ does, add it to `profile_page.PROFILE_PROVIDERS` and give it a `POST /auth/garmi
   statistics are a placeholder until activities can be marked as family.
 - **If migration 014 is not run:** `/login` and the OAuth round trips fail with
   "sign-in failed"; `/me` cannot be reached. Nothing else is affected.
+
+## Polar integration (migration 015)
+
+Polar Flow via the AccessLink API v3 (`polar.py`, docs: https://www.polar.com/accesslink-api/).
+
+- **Account creation / sign-in.** `/auth/polar` -> `flow.polar.com/oauth2/authorization`
+  -> `/auth/polar/callback`. The token endpoint uses HTTP Basic auth with the client
+  id and secret. The access token does not expire unless revoked and there is **no
+  refresh token** (`athlete_providers.refresh_token` stays NULL). Sign-in
+  (`/login/polar`) identifies the user by `x_user_id` and does not replace tokens.
+- **Registration is mandatory.** After authorization the callback calls
+  `POST /v3/users`; without it Polar returns no data. The response (or
+  `GET /v3/users/{id}` on a 409 "already registered") supplies first name, last name
+  and gender, so Polar has no "enter your details" step. Only name and sex are kept;
+  birthdate, weight and height are never stored. If the user has not accepted all
+  Polar consents (HTTP 403) they land on `/auth-failed?provider=polar&reason=consents`.
+- **Data window.** `GET /v3/exercises` only returns exercises uploaded to Flow in the
+  **last 30 days** and only those uploaded **after** registration. The sync therefore
+  ignores its time window and upserts everything Polar still offers (idempotent), so a
+  late watch upload is never missed. History from before connecting is not available.
+- **Fields.** distance in metres, `duration` (ISO 8601, total time, not moving time) to
+  seconds, date from the local `start_time`. No manual flag (`manual` is NULL). The
+  hashed exercise id is mapped to a stable 63-bit integer (`activity_id`); the original
+  is kept in `raw.polar_id`. GPS, heart rate and calories are not stored.
+- **Sport mapping** (`POLAR_SPORT_TYPE_MAP`, from `detailed_sport_info`, else `sport`):
+  `CYCLING`, `ROAD_BIKING`, `TRIATHLON_CYCLING`, `DUATHLON_CYCLING` -> `Ride`;
+  `GRAVEL` -> `GravelRide`; `MOUNTAIN_BIKING`, `OFFROADDUATHLON_CYCLING`,
+  `OFFROADTRIATHLON_CYCLING` -> `MountainBikeRide` (all counted). `INDOOR_CYCLING` ->
+  `VirtualRide`, `E_BIKE` -> `EBikeRide`, `PARASPORTS_HAND_CYCLING` -> `Handcycle` (not
+  counted, same decision as the other providers). Everything else keeps its Polar name.
+- **Revoked access.** If the user removes the app in Polar, the stored token is rejected
+  (401/403): the link goes to `error` (retried every sync) and the athlete must reconnect.
+  Calling `DELETE /v3/users/{id}` to de-register on data deletion is not implemented.
+- **Unverified against a live account:** the JSON body of `POST /v3/users` (docs show
+  XML and JSON) and the exact field names of the exercise list. Check the first real
+  connection in the Vercel logs.
+

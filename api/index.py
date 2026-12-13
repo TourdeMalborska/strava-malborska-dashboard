@@ -359,6 +359,70 @@ def hammerhead_callback(request: Request, code: str = None, state: str = None, e
     return _after_authorization(athlete_id, "hammerhead")
 
 
+import polar as polar_provider
+
+
+@app.get("/auth/polar")
+def auth_polar(consent: str = None):
+    """Start the Polar (AccessLink) OAuth connect flow (confidential client, no PKCE)."""
+    blocked = _consent_required(consent)
+    if blocked:
+        return blocked
+
+    state = providers.save_oauth_state(provider="polar", code_verifier=None)
+    return RedirectResponse(url=polar_provider.build_authorize_url(state=state))
+
+
+@app.get("/auth/polar/callback")
+def polar_callback(request: Request, code: str = None, state: str = None, error: str = None):
+    """
+    Polar OAuth callback. Validates state, exchanges the code (once only: a second
+    use would make Polar delete the tokens), registers the user with this client
+    (Polar requires it before any data is available), and links the account to a
+    canonical athlete. Name and sex come from Polar's registration response.
+    """
+    if error or not code or not state:
+        return RedirectResponse(url="/auth-cancelled?provider=polar", status_code=302)
+
+    state_row = providers.consume_oauth_state(state, provider="polar")
+    if not state_row:
+        raise HTTPException(status_code=400, detail="Invalid or expired OAuth state")
+
+    token_data = polar_provider.exchange_code(code=code)
+    access_token = token_data.get("access_token")
+    polar_user_id = polar_provider.resolve_user_id(token_data)
+    expires_at_iso = polar_provider.expires_at_from(token_data)
+
+    if state_row.get("redirect_after") == "login":
+        # Polar issues no refresh token, so nothing is replaced on sign-in.
+        return _complete_login(request, state, "polar", polar_user_id, access_token, None, expires_at_iso)
+
+    try:
+        registered = polar_provider.register_user(access_token, member_id=polar_user_id)
+    except polar_provider.PolarConsentError:
+        return RedirectResponse(url="/auth-failed?provider=polar&reason=consents", status_code=302)
+
+    existing = providers.find_provider_link("polar", polar_user_id)
+    if existing:
+        athlete_id = existing["athlete_id"]
+    else:
+        profile = polar_provider.fetch_profile(access_token, polar_user_id, registered)
+        athlete_id = providers.create_athlete(profile, source="polar")
+
+    providers.record_consent(athlete_id)
+    providers.link_provider(
+        athlete_id=athlete_id,
+        provider="polar",
+        provider_user_id=polar_user_id,
+        access_token=access_token,
+        refresh_token=None,
+        expires_at_iso=expires_at_iso,
+        scope=polar_provider.POLAR_SCOPES,
+    )
+
+    return _after_authorization(athlete_id, "polar")
+
+
 from datetime import datetime
 
 
@@ -1044,6 +1108,9 @@ def login_start(provider: str):
     elif provider == "hammerhead":
         state = providers.save_oauth_state(provider="hammerhead", code_verifier=None, redirect_after="login")
         url = hammerhead_provider.build_authorize_url(state=state)
+    elif provider == "polar":
+        state = providers.save_oauth_state(provider="polar", code_verifier=None, redirect_after="login")
+        url = polar_provider.build_authorize_url(state=state)
     else:
         return RedirectResponse(url="/?error=failed", status_code=302)
 
@@ -1108,6 +1175,17 @@ def auth_success(provider: str = None):
     else:
         message = "Autoryzacja zakończyła się sukcesem. Twoje aktywności będą uwzględniane w rankingu."
     return _result_page("Konto zostało połączone", "✅", message)
+
+
+@app.get("/auth-failed", response_class=HTMLResponse)
+def auth_failed(provider: str = None, reason: str = None):
+    label = _PROVIDER_LABELS.get((provider or "").lower()) or "dostawcy"
+    if reason == "consents":
+        message = (f"Konto {label} nie ma zaakceptowanych wszystkich wymaganych zgód. "
+                   f"Zaakceptuj je w ustawieniach konta {label} i spróbuj ponownie.")
+    else:
+        message = f"Nie udało się połączyć konta {label}. Spróbuj ponownie."
+    return _result_page("Nie udało się połączyć konta", "⚠️", message)
 
 
 @app.get("/auth-cancelled", response_class=HTMLResponse)
